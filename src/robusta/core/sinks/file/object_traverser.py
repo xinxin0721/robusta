@@ -25,7 +25,7 @@ class ObjectTraverser:
         exclude_empty_parent - drop whole parent object if all its childrens where excluded
         """
         self.exclude_types = tuple(exclude_types)
-        self.exclude_empty_parent = exclude_empty_parent,
+        self.exclude_empty_parent = exclude_empty_parent
         # TODO: using jsonpath may simplify the way it works
         self.exclude_regxs = [re.compile(pattern) for pattern in exclude_patterns]
 
