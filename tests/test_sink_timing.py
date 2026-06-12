@@ -33,6 +33,39 @@ class TestTimeSlice:
         with pytest.raises(ValueError):
             TimeSlice(["MON", "sat", "monday", "TUE", "fri"], [], "UTC")
 
+    @pytest.mark.parametrize(
+        "days,time_intervals,freeze_at,timezone,expected_result",
+        [
+            # --- cross-midnight: MON 22:00-06:00 ---
+            # Sunday 13:45 → prev day is Saturday (not MON) → not active
+            (["MON"], [("22:00", "06:00")], "2012-01-01 13:45", "UTC", False),
+            # Monday 23:00 → configured day, 23:00 >= 22:00 → active
+            (["MON"], [("22:00", "06:00")], "2012-01-02 23:00", "UTC", True),
+            # Tuesday 02:00 → prev day is MON, 02:00 <= 06:00 → active
+            (["MON"], [("22:00", "06:00")], "2012-01-03 02:00", "UTC", True),
+            # Tuesday 06:00 → prev day is MON, 06:00 <= 06:00 (boundary) → active
+            (["MON"], [("22:00", "06:00")], "2012-01-03 06:00", "UTC", True),
+            # Tuesday 06:01 → prev day is MON, 06:01 > 06:00 → not active
+            (["MON"], [("22:00", "06:00")], "2012-01-03 06:01", "UTC", False),
+            # Monday 21:59 → configured day, 21:59 < 22:00 → not active
+            (["MON"], [("22:00", "06:00")], "2012-01-02 21:59", "UTC", False),
+            # --- cross-midnight: SUN 22:00-06:00 (wraps week boundary) ---
+            # Sunday 22:30 → configured day, 22:30 >= 22:00 → active
+            (["SUN"], [("22:00", "06:00")], "2012-01-01 22:30", "UTC", True),
+            # Monday 03:00 → prev day is SUN, 03:00 <= 06:00 → active
+            (["SUN"], [("22:00", "06:00")], "2012-01-02 03:00", "UTC", True),
+            # --- same-day window still works correctly ---
+            (["MON"], [("09:00", "17:00")], "2012-01-02 10:00", "UTC", True),
+            (["MON"], [("09:00", "17:00")], "2012-01-02 18:00", "UTC", False),
+            # --- no intervals → whole day ---
+            (["MON"], [], "2012-01-02 03:00", "UTC", True),
+            (["MON"], [], "2012-01-01 03:00", "UTC", False),
+        ],
+    )
+    def test_is_active_now_cross_midnight(self, days, time_intervals, freeze_at, timezone, expected_result):
+        with freeze_time(freeze_at):
+            assert TimeSlice(days, time_intervals, timezone).is_active_now() is expected_result
+
     @pytest.mark.parametrize("time", ["00:60", "000:11", "03:-1", "-5:4", "24:13", "x:13", "11:abc", "$:#"])
     def test_invalid_time(self, time):
         with pytest.raises(ValueError):
@@ -125,3 +158,26 @@ class TestSinkBase:
         with freeze_time("2012-01-01 13:45"):  # this is UTC time, Sunday
             # Mute is for February, so should still accept
             assert sink.accepts(mock_finding) is True
+
+    @pytest.mark.parametrize(
+        "days,time_intervals,freeze_at,expected_result",
+        [
+            # MON 22:00-06:00, Monday 23:00 → accepts
+            (["MON"], [("22:00", "06:00")], "2012-01-02 23:00", True),
+            # MON 22:00-06:00, Tuesday 02:00 (next-day portion) → accepts
+            (["MON"], [("22:00", "06:00")], "2012-01-03 02:00", True),
+            # MON 22:00-06:00, Tuesday 07:00 (past window) → rejects
+            (["MON"], [("22:00", "06:00")], "2012-01-03 07:00", False),
+            # MON 22:00-06:00, Sunday 13:45 (unrelated day) → rejects
+            (["MON"], [("22:00", "06:00")], "2012-01-01 13:45", False),
+        ],
+    )
+    def test_accepts_cross_midnight(self, days, time_intervals, freeze_at, expected_result):
+        """SinkBase.accepts() should correctly handle cross-midnight time slices."""
+        mock_registry = Mock(get_global_config=lambda: Mock())
+        sink = _TestSinkBase(registry=mock_registry, sink_params=Mock())
+        sink.time_slices = [TimeSlice(days, time_intervals, "UTC")]
+        sink.mute_date_intervals = []
+        mock_finding = Mock(matches=Mock(return_value=True))
+        with freeze_time(freeze_at):
+            assert sink.accepts(mock_finding) is expected_result
