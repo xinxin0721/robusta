@@ -1,6 +1,7 @@
 import json
 import logging
 import textwrap
+import time
 from typing import List
 
 import requests
@@ -25,6 +26,8 @@ class WebhookSink(SinkBase):
         )
         self.size_limit = sink_config.webhook_sink.size_limit
         self.slack_webhook = sink_config.webhook_sink.slack_webhook
+        self.timeout = sink_config.webhook_sink.timeout
+        self.retries = sink_config.webhook_sink.retries
 
     def write_finding(self, finding: Finding, platform_enabled: bool):
         if self.format == "text":
@@ -33,6 +36,24 @@ class WebhookSink(SinkBase):
             self.__write_json(finding, platform_enabled)
         else:
             logging.exception(f"Webhook format {self.format} is not supported")
+
+    def _post_with_retry(self, **kwargs) -> None:
+        max_attempts = 1 + self.retries
+        for attempt in range(max_attempts):
+            try:
+                r = requests.post(self.url, timeout=self.timeout, **kwargs)
+                r.raise_for_status()
+                return
+            except Exception:
+                if attempt < max_attempts - 1:
+                    delay = min(2 ** attempt, 60)
+                    logging.warning(
+                        f"Webhook request failed (attempt {attempt + 1}/{max_attempts}), "
+                        f"retrying in {delay}s"
+                    )
+                    time.sleep(delay)
+                else:
+                    logging.exception(f"Webhook request error\n headers: \n{kwargs.get('headers')}")
 
     def __write_text(self, finding: Finding, platform_enabled: bool):
         message_lines: List[str] = [finding.title]
@@ -66,11 +87,7 @@ class WebhookSink(SinkBase):
                 break
             message += wrapped
 
-        try:
-            r = requests.post(self.url, data=message.encode('utf-8'), headers=self.headers)
-            r.raise_for_status()
-        except Exception:
-            logging.exception(f"Webhook request error\n headers: \n{self.headers}")
+        self._post_with_retry(data=message.encode('utf-8'), headers=self.headers)
 
     def __write_json(self, finding: Finding, platform_enabled: bool):
         finding_dict = {
@@ -144,11 +161,7 @@ class WebhookSink(SinkBase):
                 f"*Aggregation Key:* {message['aggregation_key']}\n"
                 f"*labels*: {labels_as_text}\n"
             }
-        try:
-            r = requests.post(self.url, json=message, headers=self.headers)
-            r.raise_for_status()
-        except Exception:
-            logging.exception(f"Webhook request error\n headers: \n{self.headers}")
+        self._post_with_retry(json=message, headers=self.headers)
 
     @classmethod
     def __to_clear_text(cls, markdown_text: str) -> str:
