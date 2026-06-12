@@ -15,6 +15,81 @@ from robusta.integrations.kubernetes.base_triggers import (
     K8sBaseTrigger,
     K8sTriggerChangeFilters,
 )
+from robusta.utils.common import parse_field_path
+
+
+class TestParseFieldPath:
+    def test_simple_attr(self):
+        assert parse_field_path("status") == [("attr", "status")]
+
+    def test_dot_separated(self):
+        assert parse_field_path("metadata.generation") == [
+            ("attr", "metadata"),
+            ("attr", "generation"),
+        ]
+
+    def test_deep_dot_separated(self):
+        assert parse_field_path("spec.template.metadata.annotations") == [
+            ("attr", "spec"),
+            ("attr", "template"),
+            ("attr", "metadata"),
+            ("attr", "annotations"),
+        ]
+
+    def test_bracket_key_with_dots_and_slashes(self):
+        assert parse_field_path('metadata.annotations["kubectl.kubernetes.io/restartedAt"]') == [
+            ("attr", "metadata"),
+            ("attr", "annotations"),
+            ("key", "kubectl.kubernetes.io/restartedAt"),
+        ]
+
+    def test_bracket_key_deep_path(self):
+        assert parse_field_path(
+            'spec.template.metadata.annotations["robusta.kubernetes.io/restartedAt"]'
+        ) == [
+            ("attr", "spec"),
+            ("attr", "template"),
+            ("attr", "metadata"),
+            ("attr", "annotations"),
+            ("key", "robusta.kubernetes.io/restartedAt"),
+        ]
+
+    def test_bracket_index(self):
+        assert parse_field_path("spec.containers[0].name") == [
+            ("attr", "spec"),
+            ("attr", "containers"),
+            ("index", 0),
+            ("attr", "name"),
+        ]
+
+    def test_bracket_index_followed_by_bracket_key(self):
+        assert parse_field_path(
+            'spec.template.spec.containers[0].env[0]'
+        ) == [
+            ("attr", "spec"),
+            ("attr", "template"),
+            ("attr", "spec"),
+            ("attr", "containers"),
+            ("index", 0),
+            ("attr", "env"),
+            ("index", 0),
+        ]
+
+    def test_invalid_leading_dot(self):
+        with pytest.raises(ValueError, match="leading dot"):
+            parse_field_path(".metadata")
+
+    def test_invalid_trailing_dot(self):
+        with pytest.raises(ValueError, match="trailing dot"):
+            parse_field_path("metadata.")
+
+    def test_invalid_empty(self):
+        with pytest.raises(ValueError, match="empty string"):
+            parse_field_path("")
+
+    def test_invalid_bare_bracket(self):
+        with pytest.raises(ValueError, match="unexpected character"):
+            parse_field_path("metadata[annotations]")
 
 
 class TestK8sBaseTrigger:
@@ -47,10 +122,23 @@ class TestK8sBaseTrigger:
         return K8sBaseTrigger(change_filters=DEFAULT_CHANGE_FILTERS, kind="hello")
 
     def _set_attr_by_path(self, obj, field_path: str, new_val):
-        attr_path = field_path.split(".")
-        for attr_name in attr_path[:-1]:
-            obj = getattr(obj, attr_name)
-        setattr(obj, attr_path[-1], new_val)
+        steps = parse_field_path(field_path)
+        current = obj
+        for step_type, step_value in steps[:-1]:
+            if step_type == "attr":
+                current = getattr(current, step_value)
+            elif step_type == "key":
+                current = current[step_value]
+            elif step_type == "index":
+                current = current[step_value]
+
+        last_type, last_value = steps[-1]
+        if last_type == "attr":
+            setattr(current, last_value, new_val)
+        elif last_type == "key":
+            current[last_value] = new_val
+        elif last_type == "index":
+            current[last_value] = new_val
 
     @pytest.mark.parametrize("change_field", [None] + DEFAULT_CHANGE_IGNORE)
     def test_check_change_filters_no_change(self, change_field: Optional[str], event, trigger):
@@ -81,3 +169,75 @@ class TestK8sBaseTrigger:
         assert diff.formatted_path == expected_change_path
         assert diff.other_value == old_value
         assert diff.value == expected_diff_new_value
+
+    @pytest.mark.parametrize(
+        "ignore_path,change_field,new_value",
+        [
+            # Ignore annotation on deployment metadata
+            (
+                'metadata.annotations["deployment.kubernetes.io/revision"]',
+                'metadata.annotations["deployment.kubernetes.io/revision"]',
+                "99",
+            ),
+            # Ignore annotation on pod template (rollout restart scenario)
+            (
+                'spec.template.metadata.annotations["robusta.kubernetes.io/restartedAt"]',
+                'spec.template.metadata.annotations["robusta.kubernetes.io/restartedAt"]',
+                "2024-03-01T00:00:00Z",
+            ),
+        ],
+    )
+    def test_check_change_filters_annotation_ignored(
+        self, ignore_path, change_field, new_value, event
+    ):
+        """Bracket-syntax ignore should suppress annotation diffs."""
+        trigger = K8sBaseTrigger(
+            change_filters=K8sTriggerChangeFilters(
+                include=DEFAULT_CHANGE_INCLUDE,
+                ignore=DEFAULT_CHANGE_IGNORE + [ignore_path],
+            ),
+            kind="hello",
+        )
+        self._set_attr_by_path(event.obj, change_field, new_value)
+        assert trigger.check_change_filters(event) is False
+        assert event.filtered_diffs == []
+
+    def test_check_change_filters_unmatched_annotation_triggers(self, event):
+        """An annotation change NOT in the ignore list should still trigger."""
+        trigger = K8sBaseTrigger(
+            change_filters=K8sTriggerChangeFilters(
+                include=DEFAULT_CHANGE_INCLUDE,
+                ignore=DEFAULT_CHANGE_IGNORE + [
+                    'metadata.annotations["deployment.kubernetes.io/revision"]'
+                ],
+            ),
+            kind="hello",
+        )
+        # Change a DIFFERENT annotation (not the ignored one)
+        self._set_attr_by_path(
+            event.obj,
+            'spec.template.metadata.annotations["robusta.kubernetes.io/restartedAt"]',
+            "new-timestamp",
+        )
+        assert trigger.check_change_filters(event) is True
+        assert len(event.filtered_diffs) > 0
+
+    def test_rollout_restart_annotation_ignored(self, event):
+        """Simulates kubectl rollout restart: only restartedAt changes."""
+        trigger = K8sBaseTrigger(
+            change_filters=K8sTriggerChangeFilters(
+                include=DEFAULT_CHANGE_INCLUDE,
+                ignore=DEFAULT_CHANGE_IGNORE + [
+                    'spec.template.metadata.annotations["robusta.kubernetes.io/restartedAt"]',
+                ],
+            ),
+            kind="hello",
+        )
+        # Only the restartedAt annotation changes (simulates rollout restart)
+        self._set_attr_by_path(
+            event.obj,
+            'spec.template.metadata.annotations["robusta.kubernetes.io/restartedAt"]',
+            "2024-03-01T12:00:00Z",
+        )
+        assert trigger.check_change_filters(event) is False
+        assert event.filtered_diffs == []

@@ -324,7 +324,7 @@ from robusta.integrations.slack.sender import SlackSender
 from robusta.runner.object_updater import update_item_attr
 from robusta.utils.base64_utils import is_base64_encoded
 from robusta.utils.cluster_provider_discovery import cluster_provider
-from robusta.utils.common import duplicate_without_fields, is_matching_diff
+from robusta.utils.common import duplicate_without_fields, is_matching_diff, parse_field_path
 from robusta.utils.error_codes import ActionException, ErrorCodes
 from robusta.utils.function_hashes import action_hash
 from robusta.utils.parsing import load_json
