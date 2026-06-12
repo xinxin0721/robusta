@@ -1,7 +1,8 @@
 import json
 import logging
 import textwrap
-from typing import List
+import time
+from typing import List, Optional
 
 import requests
 
@@ -25,6 +26,8 @@ class WebhookSink(SinkBase):
         )
         self.size_limit = sink_config.webhook_sink.size_limit
         self.slack_webhook = sink_config.webhook_sink.slack_webhook
+        self.timeout: Optional[float] = sink_config.webhook_sink.timeout
+        self.retries: int = sink_config.webhook_sink.retries
 
     def write_finding(self, finding: Finding, platform_enabled: bool):
         if self.format == "text":
@@ -67,8 +70,7 @@ class WebhookSink(SinkBase):
             message += wrapped
 
         try:
-            r = requests.post(self.url, data=message.encode('utf-8'), headers=self.headers)
-            r.raise_for_status()
+            self._post_with_retry(data=message.encode('utf-8'))
         except Exception:
             logging.exception(f"Webhook request error\n headers: \n{self.headers}")
 
@@ -145,10 +147,32 @@ class WebhookSink(SinkBase):
                 f"*labels*: {labels_as_text}\n"
             }
         try:
-            r = requests.post(self.url, json=message, headers=self.headers)
-            r.raise_for_status()
+            self._post_with_retry(json=message)
         except Exception:
             logging.exception(f"Webhook request error\n headers: \n{self.headers}")
+
+    def _post_with_retry(self, **kwargs):
+        """POST to the webhook URL with optional timeout and retry logic.
+
+        kwargs are passed directly to requests.post (e.g. data=..., json=...).
+        headers and timeout are applied automatically.
+        """
+        kwargs["headers"] = self.headers
+        kwargs["timeout"] = self.timeout
+
+        last_exc = None
+        for attempt in range(1 + self.retries):
+            try:
+                r = requests.post(self.url, **kwargs)
+                r.raise_for_status()
+                return r
+            except Exception as e:
+                last_exc = e
+                if attempt < self.retries:
+                    backoff = min(2 ** attempt, 30)
+                    time.sleep(backoff)
+
+        raise last_exc
 
     @classmethod
     def __to_clear_text(cls, markdown_text: str) -> str:
