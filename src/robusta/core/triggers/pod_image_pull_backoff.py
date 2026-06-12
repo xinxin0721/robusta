@@ -63,7 +63,7 @@ class PodImagePullBackoffTrigger(PodUpdateTrigger):
         if self.fire_delay > run_time_seconds:
             return False
 
-        statuses = pod.status.containerStatuses + pod.status.initContainerStatuses
+        statuses = (pod.status.containerStatuses or []) + (pod.status.initContainerStatuses or [])
         is_backoff = [
             container_status
             for container_status in statuses

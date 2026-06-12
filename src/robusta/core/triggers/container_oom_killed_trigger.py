@@ -26,7 +26,7 @@ class ContainerOOMKilledTrigger(OOMKilledTriggerBase):
         )
 
     def get_relevant_oomkilled_container_statuses(self, pod: Pod) -> List[ContainerStatus]:
-        statuses = pod.status.containerStatuses + pod.status.initContainerStatuses
+        statuses = (pod.status.containerStatuses or []) + (pod.status.initContainerStatuses or [])
         return [
             status for status in statuses if not self.is_name_namespace_excluded(status.name, pod.metadata.namespace)
         ]
