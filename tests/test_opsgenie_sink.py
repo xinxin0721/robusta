@@ -27,7 +27,7 @@ def create_finding(labels=None, annotations=None):
     )
 
 
-def create_sink(teams=None, default_team=None, tags=None):
+def create_sink(teams=None, default_team=None, tags=None, extra_details_labels=False, detail_fields=None):
     """Helper function to create an OpsGenie sink with customizable parameters."""
     config = OpsGenieSinkParams(
         name="sink",
@@ -35,6 +35,8 @@ def create_sink(teams=None, default_team=None, tags=None):
         teams=teams or [],
         default_team=default_team,
         tags=tags or [],
+        extra_details_labels=extra_details_labels,
+        detail_fields=detail_fields,
     )
     return OpsGenieSink(
         OpsGenieSinkConfigWrapper(opsgenie_sink=config),
@@ -152,3 +154,113 @@ class TestOpsGenieSink:
         finding = create_finding(labels={"team": "backend-team"})
         teams = sink._OpsGenieSink__get_teams(finding)
         assert teams == ["backend-team"]  # Duplicates should be removed
+
+
+class TestToDetails:
+    """Tests for __to_details with extra_details_labels and detail_fields."""
+
+    BUILTIN_KEYS = {"Resource", "Cluster", "Namespace", "Node", "Source"}
+
+    def _get_details(self, sink, finding):
+        return sink._OpsGenieSink__to_details(finding)
+
+    def test_builtin_keys_always_present(self):
+        """Built-in keys are present even with no extra config."""
+        sink = create_sink()
+        finding = create_finding()
+        details = self._get_details(sink, finding)
+        assert set(details.keys()) == self.BUILTIN_KEYS
+
+    def test_extra_details_labels_adds_all_labels(self):
+        """extra_details_labels=True adds all subject labels (legacy behavior)."""
+        sink = create_sink(extra_details_labels=True)
+        finding = create_finding(
+            labels={"team": "backend", "env": "prod"},
+            annotations={"runbook": "https://wiki/runbook"},
+        )
+        details = self._get_details(sink, finding)
+        assert details["team"] == "backend"
+        assert details["env"] == "prod"
+        # annotations are NOT included in legacy mode
+        assert "runbook" not in details
+
+    def test_detail_fields_labels_and_annotations(self):
+        """detail_fields picks only the specified labels and annotations."""
+        sink = create_sink(detail_fields=["labels.team", "labels.env", "annotations.runbook"])
+        finding = create_finding(
+            labels={"team": "backend", "env": "prod", "app": "api"},
+            annotations={"runbook": "https://wiki/runbook", "owner": "sre"},
+        )
+        details = self._get_details(sink, finding)
+        assert details["team"] == "backend"
+        assert details["env"] == "prod"
+        assert details["runbook"] == "https://wiki/runbook"
+        # not in allow-list → excluded
+        assert "app" not in details
+        assert "owner" not in details
+
+    def test_detail_fields_missing_fields_skipped(self):
+        """Fields in allow-list but absent from the subject are silently skipped."""
+        sink = create_sink(detail_fields=["labels.team", "labels.missing", "annotations.gone"])
+        finding = create_finding(labels={"team": "backend"})
+        details = self._get_details(sink, finding)
+        assert details["team"] == "backend"
+        assert "missing" not in details
+        assert "gone" not in details
+
+    def test_detail_fields_builtin_key_not_overwritten(self):
+        """Labels/annotations matching built-in keys do not overwrite them."""
+        sink = create_sink(detail_fields=["labels.Resource", "annotations.Cluster"])
+        finding = create_finding(
+            labels={"Resource": "should-not-appear"},
+            annotations={"Cluster": "should-not-appear"},
+        )
+        details = self._get_details(sink, finding)
+        assert details["Resource"] == "test-pod"  # built-in value kept
+        assert details["Cluster"] != "should-not-appear"
+
+    def test_detail_fields_builtin_key_case_insensitive(self):
+        """Case-insensitive collision with built-in keys is prevented."""
+        sink = create_sink(detail_fields=["labels.resource", "labels.namespace"])
+        finding = create_finding(
+            labels={"resource": "evil", "namespace": "evil"},
+        )
+        details = self._get_details(sink, finding)
+        assert details["Resource"] == "test-pod"
+        assert details["Namespace"] == "test-namespace"
+        assert "resource" not in details
+        assert "namespace" not in details
+
+    def test_detail_fields_empty_list(self):
+        """An empty allow-list adds no extra fields."""
+        sink = create_sink(detail_fields=[])
+        finding = create_finding(labels={"team": "backend"})
+        details = self._get_details(sink, finding)
+        assert set(details.keys()) == self.BUILTIN_KEYS
+
+    def test_detail_fields_overrides_extra_details_labels(self):
+        """When detail_fields is set, extra_details_labels is ignored."""
+        sink = create_sink(extra_details_labels=True, detail_fields=["labels.team"])
+        finding = create_finding(labels={"team": "backend", "env": "prod"})
+        details = self._get_details(sink, finding)
+        assert details["team"] == "backend"
+        assert "env" not in details  # extra_details_labels would have added this
+
+    def test_detail_fields_annotations_only(self):
+        """Allow-list with only annotations works correctly."""
+        sink = create_sink(detail_fields=["annotations.runbook"])
+        finding = create_finding(
+            labels={"team": "backend"},
+            annotations={"runbook": "https://wiki/runbook"},
+        )
+        details = self._get_details(sink, finding)
+        assert details["runbook"] == "https://wiki/runbook"
+        assert "team" not in details
+
+    def test_detail_fields_invalid_prefix_ignored(self):
+        """Entries without labels./annotations. prefix are silently ignored."""
+        sink = create_sink(detail_fields=["team", "foo.bar", "labels.env"])
+        finding = create_finding(labels={"env": "prod", "team": "backend"})
+        details = self._get_details(sink, finding)
+        assert details["env"] == "prod"
+        assert "team" not in details  # "team" without prefix is ignored

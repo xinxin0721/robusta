@@ -26,6 +26,7 @@ class OpsGenieSink(SinkBase):
         self.default_team = sink_config.opsgenie_sink.default_team
         self.tags = sink_config.opsgenie_sink.tags
         self.extra_details_labels = sink_config.opsgenie_sink.extra_details_labels
+        self.detail_fields = sink_config.opsgenie_sink.detail_fields
 
         # Check for dangerous configuration
         team_has_templates = any("$" in team for team in self.teams)
@@ -203,12 +204,26 @@ class OpsGenieSink(SinkBase):
             "Source": str(finding.source.name),
         }
         lower_details_key = [k.lower() for k in details.keys()]
-        # If there are extra details labels in the config extra_details_labels,
-        # add them without altering the already existing details.
-        if self.extra_details_labels:
-            for key, value in finding.subject.labels.items():
-                if not key in lower_details_key:
+
+        if self.detail_fields is not None:
+            # Allow-list mode: only include specified labels/annotations
+            for field in self.detail_fields:
+                if field.startswith("labels."):
+                    key = field[len("labels."):]
+                    value = finding.subject.labels.get(key)
+                elif field.startswith("annotations."):
+                    key = field[len("annotations."):]
+                    value = finding.subject.annotations.get(key)
+                else:
+                    continue
+                if value is not None and key.lower() not in lower_details_key:
                     details[key] = value
+        elif self.extra_details_labels:
+            # Legacy mode: add all labels without altering already existing details.
+            for key, value in finding.subject.labels.items():
+                if key not in lower_details_key:
+                    details[key] = value
+
         return details
 
     @classmethod

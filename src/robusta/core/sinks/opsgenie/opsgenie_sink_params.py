@@ -11,6 +11,7 @@ class OpsGenieSinkParams(SinkBaseParams):
     tags: List[str] = []
     host: Optional[str] = None  # NOTE: If None, the default value will be used from opsgenie_sdk
     extra_details_labels: Optional[bool] = False
+    detail_fields: Optional[List[str]] = None
 
     @classmethod
     def _get_sink_type(cls):
