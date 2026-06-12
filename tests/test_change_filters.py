@@ -81,3 +81,64 @@ class TestK8sBaseTrigger:
         assert diff.formatted_path == expected_change_path
         assert diff.other_value == old_value
         assert diff.value == expected_diff_new_value
+
+    def test_check_change_filters_ignore_annotation_bracket_key(self, event):
+        """Bracket key ignore filters out annotation keys containing dots/slashes."""
+        trigger = K8sBaseTrigger(
+            kind="hello",
+            change_filters=K8sTriggerChangeFilters(
+                include=DEFAULT_CHANGE_INCLUDE,
+                ignore=DEFAULT_CHANGE_IGNORE + ['metadata.annotations["kubectl.kubernetes.io/restartedAt"]'],
+            ),
+        )
+        event.obj.metadata.annotations["kubectl.kubernetes.io/restartedAt"] = "2024-03-01T10:00:00Z"
+        assert trigger.check_change_filters(event) is False
+        assert event.filtered_diffs == []
+
+    def test_check_change_filters_ignore_template_annotation_bracket_key(self, event):
+        """Bracket key works for nested paths like spec.template.metadata.annotations."""
+        trigger = K8sBaseTrigger(
+            kind="hello",
+            change_filters=K8sTriggerChangeFilters(
+                include=DEFAULT_CHANGE_INCLUDE,
+                ignore=DEFAULT_CHANGE_IGNORE
+                + ['spec.template.metadata.annotations["kubectl.kubernetes.io/restartedAt"]'],
+            ),
+        )
+        event.obj.spec.template.metadata.annotations["kubectl.kubernetes.io/restartedAt"] = "2024-03-01T10:00:00Z"
+        assert trigger.check_change_filters(event) is False
+        assert event.filtered_diffs == []
+
+    def test_check_change_filters_annotation_change_not_ignored(self, event):
+        """Annotation change not in ignore list still triggers correctly."""
+        trigger = K8sBaseTrigger(
+            kind="hello",
+            change_filters=K8sTriggerChangeFilters(
+                include=["metadata"],
+                ignore=DEFAULT_CHANGE_IGNORE,
+            ),
+        )
+        event.obj.metadata.annotations["kubectl.kubernetes.io/restartedAt"] = "2024-03-01T10:00:00Z"
+        assert trigger.check_change_filters(event) is True
+        assert len(event.filtered_diffs) == 1
+        diff = event.filtered_diffs[0]
+        assert diff.formatted_path == "Deployment.metadata.annotations['kubectl.kubernetes.io/restartedAt']"
+
+    def test_check_change_filters_bracket_key_with_dot_path(self, event):
+        """Bracket key ignore and dot-path ignore work together."""
+        trigger = K8sBaseTrigger(
+            kind="hello",
+            change_filters=K8sTriggerChangeFilters(
+                include=["spec", "metadata"],
+                ignore=DEFAULT_CHANGE_IGNORE + ['metadata.annotations["kubectl.kubernetes.io/restartedAt"]'],
+            ),
+        )
+        # Change both an ignored annotation and a real spec field
+        event.obj.metadata.annotations["kubectl.kubernetes.io/restartedAt"] = "2024-03-01T10:00:00Z"
+        event.obj.spec.progressDeadlineSeconds = 300
+        assert trigger.check_change_filters(event) is True
+        # Only the spec change should remain in filtered_diffs
+        assert len(event.filtered_diffs) >= 1
+        paths = [d.formatted_path for d in event.filtered_diffs]
+        assert "Deployment.spec.progressDeadlineSeconds" in paths
+        assert all("restartedAt" not in p for p in paths)
