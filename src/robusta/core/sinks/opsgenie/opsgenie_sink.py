@@ -26,6 +26,7 @@ class OpsGenieSink(SinkBase):
         self.default_team = sink_config.opsgenie_sink.default_team
         self.tags = sink_config.opsgenie_sink.tags
         self.extra_details_labels = sink_config.opsgenie_sink.extra_details_labels
+        self.extra_details_allowlist = sink_config.opsgenie_sink.extra_details_allowlist or []
 
         # Check for dangerous configuration
         team_has_templates = any("$" in team for team in self.teams)
@@ -207,8 +208,24 @@ class OpsGenieSink(SinkBase):
         # add them without altering the already existing details.
         if self.extra_details_labels:
             for key, value in finding.subject.labels.items():
-                if not key in lower_details_key:
+                if key.lower() not in lower_details_key:
                     details[key] = value
+
+        # Allowlist: selectively add specific labels.<key> or annotations.<key>
+        # Missing fields are skipped; built-in keys are never overridden.
+        for entry in self.extra_details_allowlist:
+            entry_lower = entry.lower()
+            if entry_lower.startswith("labels."):
+                label_key = entry[len("labels."):]
+                if label_key in finding.subject.labels:
+                    if label_key.lower() not in lower_details_key:
+                        details[label_key] = finding.subject.labels[label_key]
+            elif entry_lower.startswith("annotations."):
+                ann_key = entry[len("annotations."):]
+                if ann_key in finding.subject.annotations:
+                    if ann_key.lower() not in lower_details_key:
+                        details[ann_key] = finding.subject.annotations[ann_key]
+
         return details
 
     @classmethod

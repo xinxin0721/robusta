@@ -27,7 +27,8 @@ def create_finding(labels=None, annotations=None):
     )
 
 
-def create_sink(teams=None, default_team=None, tags=None):
+def create_sink(teams=None, default_team=None, tags=None,
+                extra_details_labels=False, extra_details_allowlist=None):
     """Helper function to create an OpsGenie sink with customizable parameters."""
     config = OpsGenieSinkParams(
         name="sink",
@@ -35,6 +36,8 @@ def create_sink(teams=None, default_team=None, tags=None):
         teams=teams or [],
         default_team=default_team,
         tags=tags or [],
+        extra_details_labels=extra_details_labels,
+        extra_details_allowlist=extra_details_allowlist or [],
     )
     return OpsGenieSink(
         OpsGenieSinkConfigWrapper(opsgenie_sink=config),
@@ -152,3 +155,107 @@ class TestOpsGenieSink:
         finding = create_finding(labels={"team": "backend-team"})
         teams = sink._OpsGenieSink__get_teams(finding)
         assert teams == ["backend-team"]  # Duplicates should be removed
+
+
+# ── __to_details tests ──────────────────────────────────────────────
+
+
+BUILTIN_KEYS = {"Resource", "Cluster", "Namespace", "Node", "Source"}
+
+
+def _details_keys(sink, finding):
+    return sink._OpsGenieSink__to_details(finding)
+
+
+def test_to_details_builtin_only():
+    """Without extra config, only the 5 built-in fields are present."""
+    sink = create_sink()
+    finding = create_finding(labels={"team": "alpha", "env": "prod"})
+    details = _details_keys(sink, finding)
+    assert set(details.keys()) == BUILTIN_KEYS
+    assert details["Resource"] == "test-pod"
+    assert details["Namespace"] == "test-namespace"
+    assert details["Node"] == "test-node"
+
+
+def test_to_details_extra_details_labels():
+    """extra_details_labels=True imports ALL subject labels into details."""
+    sink = create_sink(extra_details_labels=True)
+    finding = create_finding(labels={"team": "alpha", "env": "prod", "tier": "frontend"})
+    details = _details_keys(sink, finding)
+    assert details["team"] == "alpha"
+    assert details["env"] == "prod"
+    assert details["tier"] == "frontend"
+    # Built-in keys still present
+    assert BUILTIN_KEYS.issubset(set(details.keys()))
+
+
+def test_to_details_extra_details_labels_no_override_builtin():
+    """extra_details_labels must not overwrite built-in detail keys."""
+    sink = create_sink(extra_details_labels=True)
+    # A label whose key matches a built-in field (case-insensitive)
+    finding = create_finding(labels={"resource": "should-not-override", "cluster": "nope"})
+    details = _details_keys(sink, finding)
+    assert details["Resource"] == "test-pod"
+    assert details["Cluster"] != "nope"
+    # The lowercase keys should NOT appear (they were blocked)
+    assert "resource" not in details
+    assert "cluster" not in details
+
+
+def test_to_details_allowlist_labels():
+    """allowlist with labels.<key> imports only the listed labels."""
+    sink = create_sink(extra_details_allowlist=["labels.team", "labels.env"])
+    finding = create_finding(labels={"team": "alpha", "env": "prod", "tier": "frontend"})
+    details = _details_keys(sink, finding)
+    assert details["team"] == "alpha"
+    assert details["env"] == "prod"
+    assert "tier" not in details
+
+
+def test_to_details_allowlist_annotations():
+    """allowlist with annotations.<key> imports annotations into details."""
+    sink = create_sink(extra_details_allowlist=["annotations.runbook"])
+    finding = create_finding(annotations={"runbook": "https://wiki/runbook", "owner": "ops"})
+    details = _details_keys(sink, finding)
+    assert details["runbook"] == "https://wiki/runbook"
+    assert "owner" not in details
+
+
+def test_to_details_allowlist_missing_field():
+    """A allowlist entry that does not exist on the subject is silently skipped."""
+    sink = create_sink(extra_details_allowlist=["labels.team", "labels.missing", "annotations.gone"])
+    finding = create_finding(labels={"team": "alpha"})
+    details = _details_keys(sink, finding)
+    assert details["team"] == "alpha"
+    assert "missing" not in details
+    assert "gone" not in details
+
+
+def test_to_details_allowlist_no_override_builtin():
+    """allowlist entries that collide with built-in keys are skipped."""
+    sink = create_sink(extra_details_allowlist=["labels.Resource", "labels.Namespace"])
+    finding = create_finding(labels={"Resource": "hijack", "Namespace": "hijack"})
+    details = _details_keys(sink, finding)
+    assert details["Resource"] == "test-pod"
+    assert details["Namespace"] == "test-namespace"
+
+
+def test_to_details_allowlist_combined_with_extra_labels():
+    """allowlist and extra_details_labels=True work together independently."""
+    sink = create_sink(
+        extra_details_labels=True,
+        extra_details_allowlist=["annotations.runbook"],
+    )
+    finding = create_finding(
+        labels={"team": "alpha", "env": "prod"},
+        annotations={"runbook": "https://wiki/runbook"},
+    )
+    details = _details_keys(sink, finding)
+    # From extra_details_labels
+    assert details["team"] == "alpha"
+    assert details["env"] == "prod"
+    # From allowlist
+    assert details["runbook"] == "https://wiki/runbook"
+    # Built-in
+    assert BUILTIN_KEYS.issubset(set(details.keys()))
