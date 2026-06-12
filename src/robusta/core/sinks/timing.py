@@ -53,10 +53,23 @@ class TimeSlice(TimeSliceBase):
     def is_active_now(self) -> bool:
         tznow = datetime.now(self.timezone)
         tz_second_of_day = 3600 * tznow.hour + 60 * tznow.minute + tznow.second
+        today = tznow.weekday()
         if self.time_intervals:
-            return tznow.weekday() in self.days and any(
-                start <= tz_second_of_day <= end for (start, end) in self.time_intervals
-            )
+            for start, end in self.time_intervals:
+                if start <= end:
+                    # Same-day window (e.g., 09:00-17:00)
+                    if today in self.days and start <= tz_second_of_day <= end:
+                        return True
+                else:
+                    # Cross-midnight window (e.g., 22:00-06:00)
+                    # Evening part: configured day, from start to end of day
+                    if today in self.days and tz_second_of_day >= start:
+                        return True
+                    # Morning part: day after configured day, from start of day to end
+                    yesterday = (today - 1) % 7
+                    if yesterday in self.days and tz_second_of_day <= end:
+                        return True
+            return False
         else:
             # time_intervals not set, assume the whole day is acceptable
             return tznow.weekday() in self.days
