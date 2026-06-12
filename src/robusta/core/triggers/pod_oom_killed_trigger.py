@@ -29,4 +29,4 @@ class PodOOMKilledTrigger(OOMKilledTriggerBase):
         if self.is_name_namespace_excluded(pod.metadata.name, pod.metadata.namespace):
             return []
         # pod not excluded
-        return pod.status.containerStatuses + pod.status.initContainerStatuses
+        return (pod.status.containerStatuses or []) + (pod.status.initContainerStatuses or [])

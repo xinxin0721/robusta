@@ -53,7 +53,7 @@ class PodCrashLoopTrigger(PodUpdateTrigger):
 
         pod = exec_event.get_pod()
 
-        all_statuses = pod.status.containerStatuses + pod.status.initContainerStatuses
+        all_statuses = (pod.status.containerStatuses or []) + (pod.status.initContainerStatuses or [])
         crashing = [
             container_status
             for container_status in all_statuses

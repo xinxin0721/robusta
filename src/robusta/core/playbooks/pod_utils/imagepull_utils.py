@@ -20,9 +20,10 @@ class ImagePullBackoffReason(Flag):
 
 
 def get_image_pull_backoff_container_statuses(status: PodStatus) -> List[ContainerStatus]:
+    all_statuses = (status.containerStatuses or []) + (status.initContainerStatuses or [])
     return [
         container_status
-        for container_status in status.containerStatuses
+        for container_status in all_statuses
         if container_status.state.waiting is not None
         and container_status.state.waiting.reason in ["ImagePullBackOff", "ErrImagePull"]
     ]

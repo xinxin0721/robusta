@@ -53,7 +53,7 @@ def job_restart_on_oomkilled_community(event: JobEvent, params: IncreaseResource
     Retrieves pod's containers information
     """
     OOMKilled = "OOMKilled"
-    for status in pod.status.containerStatuses:
+    for status in pod.status.containerStatuses or []:
         if status.state.running == None:
             if status.state.terminated.reason == OOMKilled:
                 oomkilled_containers.append(status.name)

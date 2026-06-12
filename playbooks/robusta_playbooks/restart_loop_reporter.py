@@ -49,7 +49,7 @@ class RestartLoopParams(RateLimitParams):
 
 # deprecated
 def get_crashing_containers(status: PodStatus, config: RestartLoopParams) -> List[ContainerStatus]:
-    all_statuses = status.containerStatuses + status.initContainerStatuses
+    all_statuses = (status.containerStatuses or []) + (status.initContainerStatuses or [])
     return [
         container_status
         for container_status in all_statuses

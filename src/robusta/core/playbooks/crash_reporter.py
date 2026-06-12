@@ -18,7 +18,7 @@ def send_crash_report(
 ):
     pod = event.get_pod()
 
-    all_statuses = pod.status.containerStatuses + pod.status.initContainerStatuses
+    all_statuses = (pod.status.containerStatuses or []) + (pod.status.initContainerStatuses or [])
     crashed_container_statuses = [
         container_status
         for container_status in all_statuses

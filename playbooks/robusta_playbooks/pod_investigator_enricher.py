@@ -88,7 +88,7 @@ def is_pod_pending(pod: Pod) -> bool:
 
 
 def is_crashlooping(pod: Pod) -> bool:
-    all_statuses = pod.status.containerStatuses + pod.status.initContainerStatuses
+    all_statuses = (pod.status.containerStatuses or []) + (pod.status.initContainerStatuses or [])
     crashlooping_containers = [
         container_status
         for container_status in all_statuses
@@ -110,7 +110,7 @@ def timestamp_in_last_15_minutes(timestamp: str) -> bool:
 
 def had_recent_crash(pod: Pod) -> bool:
     # is a pod is crashlooping but currently running it won't have the state.waiting.reason crashloop backoff
-    all_statuses = pod.status.containerStatuses + pod.status.initContainerStatuses
+    all_statuses = (pod.status.containerStatuses or []) + (pod.status.initContainerStatuses or [])
     crashing_containers = [
         container_status
         for container_status in all_statuses
@@ -122,7 +122,7 @@ def had_recent_crash(pod: Pod) -> bool:
 
 
 def has_image_pull_issue(pod: Pod) -> bool:
-    all_statuses = pod.status.containerStatuses + pod.status.initContainerStatuses
+    all_statuses = (pod.status.containerStatuses or []) + (pod.status.initContainerStatuses or [])
     image_pull_statuses = [
         container_status
         for container_status in all_statuses

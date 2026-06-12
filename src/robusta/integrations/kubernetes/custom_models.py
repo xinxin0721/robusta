@@ -344,7 +344,7 @@ class RobustaPod(Pod):
         return node
 
     def get_processes(self, custom_annotations: Optional[Dict[str, str]] = None) -> List[Process]:
-        container_ids = " ".join([self.extract_container_id(s) for s in self.status.containerStatuses])
+        container_ids = " ".join([self.extract_container_id(s) for s in (self.status.containerStatuses or [])])
         output = RobustaPod.exec_in_debugger_pod(
             self.metadata.name,
             self.spec.nodeName,

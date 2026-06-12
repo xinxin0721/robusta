@@ -59,7 +59,7 @@ def node_disk_analyzer(event: NodeEvent, params: DiskAnalyzerParams):
             pod_uid_to_name[pod.metadata.annotations["kubernetes.io/config.hash"]] = pod.metadata.name
             pod_uid_to_namespace[pod.metadata.annotations["kubernetes.io/config.hash"]] = pod.metadata.namespace
 
-        for container_status in pod.status.containerStatuses:
+        for container_status in pod.status.containerStatuses or []:
             # containers with ImagePullBackOff will have no containerID and throw an exception in regex
             if container_status.containerID:
                 container_id = re.match(".*//(.*)$", container_status.containerID).group(1)  # type: ignore

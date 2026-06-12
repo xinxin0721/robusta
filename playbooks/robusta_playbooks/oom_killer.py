@@ -286,7 +286,7 @@ class OomKillsExtractor:
             containers_spec_by_name[c.name] = c
 
         oom_kills: List[OomKill] = []
-        for c_status in pod.status.containerStatuses:
+        for c_status in pod.status.containerStatuses or []:
             # Ignore pods that were not oom killed
             container = get_oom_killed_container(pod, c_status)
             if not container or not container.state:

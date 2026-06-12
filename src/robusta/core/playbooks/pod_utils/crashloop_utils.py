@@ -10,7 +10,7 @@ from robusta.core.reporting.blocks import TableBlockFormat
 def get_crash_report_enrichments(
     pod: Pod,
 ) -> List[Enrichment]:
-    all_statuses = pod.status.containerStatuses + pod.status.initContainerStatuses
+    all_statuses = (pod.status.containerStatuses or []) + (pod.status.initContainerStatuses or [])
     crashed_container_statuses = [
         container_status
         for container_status in all_statuses

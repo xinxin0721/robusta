@@ -166,7 +166,7 @@ class PodResources(BaseModel):
 
 def pod_restarts(pod: Union[V1Pod, Pod]) -> int:
     if isinstance(pod, Pod):
-        return sum([status.restartCount for status in pod.status.containerStatuses])
+        return sum([status.restartCount for status in (pod.status.containerStatuses or [])])
     elif isinstance(pod, V1Pod):
         status: V1PodStatus = pod.status
         if not status.container_statuses:
@@ -223,7 +223,7 @@ def find_most_recent_oom_killed_container(
 def pod_most_recent_oom_killed_container(pod: Pod, only_current_state: bool = False) -> Optional[PodContainer]:
     if not pod.status:
         return None
-    all_container_statuses = pod.status.containerStatuses + pod.status.initContainerStatuses
+    all_container_statuses = (pod.status.containerStatuses or []) + (pod.status.initContainerStatuses or [])
     return find_most_recent_oom_killed_container(
         pod, container_statuses=all_container_statuses, only_current_state=only_current_state
     )

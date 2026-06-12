@@ -29,7 +29,7 @@ def start_log_enrichment(
             )
         return
 
-    all_statuses = pod.status.containerStatuses + pod.status.initContainerStatuses
+    all_statuses = (pod.status.containerStatuses or []) + (pod.status.initContainerStatuses or [])
     if params.container_name:
         container = params.container_name
     elif any(status.name == event.get_subject().container for status in all_statuses):
